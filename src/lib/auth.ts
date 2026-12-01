@@ -51,8 +51,11 @@ function cookiesGetAll(details: chrome.cookies.GetAllDetails): Promise<chrome.co
  * Given any Salesforce page URL, work out which host to call the API on. A Lightning page's own
  * cookie may not have API access, so we find the sid cookie for the same org (the cookie value
  * starts with the org id) on a salesforce.com-style domain.
+ *
+ * storeId is the page tab's cookie store. Firefox keeps the cookies of each container and private
+ * window in their own store; in Chrome it's undefined and the default store is used.
  */
-export async function resolveApiHost(pageUrl: string): Promise<string | null> {
+export async function resolveApiHost(pageUrl: string, storeId?: string): Promise<string | null> {
   let url: URL;
   try {
     url = new URL(pageUrl);
@@ -61,13 +64,13 @@ export async function resolveApiHost(pageUrl: string): Promise<string | null> {
   }
   if (url.protocol !== "https:" || !isSalesforceHost(url.hostname) || NON_ORG_HOSTS.test(url.hostname)) return null;
 
-  const pageCookie = await cookiesGet({ url: pageUrl, name: "sid" });
+  const pageCookie = await cookiesGet({ url: pageUrl, name: "sid", storeId });
   if (!pageCookie || url.hostname.endsWith(".mcas.ms")) return toApiHost(url.hostname);
 
   const orgId = pageCookie.value.split("!")[0];
   const candidates: chrome.cookies.Cookie[] = [];
   for (const domain of SESSION_COOKIE_DOMAINS) {
-    const cookies = await cookiesGetAll({ name: "sid", domain, secure: true });
+    const cookies = await cookiesGetAll({ name: "sid", domain, secure: true, storeId });
     candidates.push(...cookies.filter((c) => c.value.startsWith(orgId + "!") && !c.domain.includes("help.salesforce.com")));
   }
   // Prefer the My Domain API host when several cookies belong to the org.
@@ -89,8 +92,8 @@ export interface Session {
   orgId: string;
 }
 
-export async function getSession(host: string): Promise<Session | null> {
-  const cookie = await cookiesGet({ url: "https://" + host, name: "sid" });
+export async function getSession(host: string, storeId?: string): Promise<Session | null> {
+  const cookie = await cookiesGet({ url: "https://" + host, name: "sid", storeId });
   if (!cookie) return null;
   return { host, token: cookie.value, orgId: cookie.value.split("!")[0] };
 }

@@ -2,7 +2,7 @@
 
 # Salesforce Inspector Enhanced
 
-A Chrome extension for Salesforce admins and developers: inspect and edit any record, write and manage SOQL (and bulk edit its results), import data, look into users, and keep an eye on org limits. It has a modern UI with light and dark themes.
+A Chrome and Firefox extension for Salesforce admins and developers: inspect and edit any record, write and manage SOQL (and bulk edit its results), import data, look into users, and keep an eye on org limits. It has a modern UI with light and dark themes.
 
 It uses your existing Salesforce browser session. There's nothing to configure and no connected app.
 
@@ -75,8 +75,8 @@ The screenshots and videos use a demo org with made-up people and companies. Mor
 
 ### Everywhere
 - **Toolbar popup** (pin the extension, or press `Alt+Shift+K`): this is the main entry point. It detects the record or object on the current Salesforce page and reuses the org's Inspector tab instead of opening new ones.
-- **Side panel** (popup header button, `Alt+Shift+S`, or set the toolbar icon to open it): it stays open beside Salesforce, follows the active tab, and lists the current record's fields live. Search them, click an API name to copy it, or open a field in the inspector.
-- **In-page launcher** (opt-in): a small tab on the right edge of Salesforce pages that opens the same popup as a floating panel. Turn it on with "In-page button" in the popup footer.
+- **Side panel** (popup header button, `Alt+Shift+S`, or set the toolbar icon to open it): it stays open beside Salesforce, follows the active tab, and lists the current record's fields live. Search them, click an API name to copy it, or open a field in the inspector. In Firefox it opens in the sidebar.
+- **In-page launcher** (opt-in, Chrome only): a small tab on the right edge of Salesforce pages that opens the same popup as a floating panel. Turn it on with "Show the in-page Inspector button" in the popup's Settings menu.
 - **Command palette** (`Ctrl/⌘+K`):
   - objects, recent records, saved queries, Setup pages and theme
   - `Account.Industry` jumps to a field
@@ -89,15 +89,30 @@ The screenshots and videos use a demo org with made-up people and companies. Mor
   - `Alt+Shift+K` opens the popup
   - `Alt+Shift+I` inspects the current page
   - `Alt+Shift+S` opens the side panel
-  - The browser-level shortcuts can be changed at `chrome://extensions/shortcuts`.
+  - The browser-level shortcuts can be changed at `chrome://extensions/shortcuts`. In Firefox, open `about:addons`, click the gear icon and choose **Manage Extension Shortcuts**.
 - Light, dark or system theme. Text meets WCAG AA contrast in both themes, and every control is reachable from the keyboard.
 
 ## Install
+
+### Chrome
 
 1. Download `salesforce-inspector-enhanced-<version>.zip` from the [latest release](https://github.com/zlatio/salesforce-inspector-enhanced/releases/latest) and unzip it into a folder you'll keep. Chrome loads the extension from that folder.
 2. Open `chrome://extensions`, enable **Developer mode**, click **Load unpacked** and select the folder.
 
 To update, unzip the new release over the same folder and click the reload icon on the extension's card.
+
+### Firefox
+
+It needs Firefox 140 or later on desktop. Release builds of Firefox only keep add-ons that Mozilla has signed, so an unsigned build loads as a temporary add-on and is gone after a restart:
+
+1. Run `npm run package:firefox` (see below), or download `salesforce-inspector-enhanced-<version>-firefox.zip` if the release has one.
+2. Open `about:debugging#/runtime/this-firefox`, click **Load Temporary Add-on…** and choose the zip, or `manifest.json` in `dist-firefox/`.
+
+How it differs from Chrome:
+- The side panel is Firefox's sidebar. The popup button, `Alt+Shift+S` and the toolbar icon setting all open it.
+- Each container and private window has its own Salesforce login. Inspector uses the login of the tab you open it from, and opens its pages in that tab's container. Private windows need **Run in Private Windows** turned on in the add-on's settings.
+- Firefox keeps some view settings separately for each container and private window: recent records, the record field filter, the grid time zone, the query editor height and the limits refresh interval. Saved queries, history, recent orgs and the theme are shared.
+- There is no in-page launcher. Firefox doesn't give an extension frame inside a web page access to cookies or tabs, so the panel couldn't connect to the org.
 
 ## Build from source
 
@@ -106,7 +121,7 @@ npm install
 npm run build        # type-checks, then builds into dist/
 ```
 
-Then load the `dist/` folder with **Load unpacked** as above.
+Then load the `dist/` folder with **Load unpacked** as above. For Firefox, `npm run build:firefox` builds into `dist-firefox/` with a manifest made for Firefox, and `npm run package:firefox` zips it into `salesforce-inspector-enhanced-<version>-firefox.zip`. Run `npx web-ext lint -s dist-firefox` to check it against Mozilla's rules.
 
 `npm run build:fast` skips the type check. `npm run package` builds and zips `dist/` into `salesforce-inspector-enhanced-<version>.zip`, the file attached to each release. Bump `version` in both `package.json` and `public/manifest.json` before packaging a new release. After changing `assets/icon.svg`, run `node scripts/icons.mjs` (needs `rsvg-convert`) to regenerate the PNG icons.
 
@@ -114,8 +129,8 @@ Then load the `dist/` folder with **Load unpacked** as above.
 
 | Piece | Role |
 |---|---|
-| `src/background` | Service worker. Reads the `sid` session cookie (content scripts can't), maps Lightning hosts to the My Domain API host, and handles keyboard commands. |
-| `src/content` | The in-page launcher, isolated in a shadow root. It opens the popup in an iframe panel. |
+| `src/background` | Service worker (an event page in Firefox). Reads the `sid` session cookie (content scripts can't), maps Lightning hosts to the My Domain API host, and handles keyboard commands. |
+| `src/content` | The in-page launcher, isolated in a shadow root. It opens the popup in an iframe panel. Chrome only. |
 | `src/popup` | Toolbar popup and in-page panel. |
 | `src/app` | The full-page app (`app.html?host=…#/inspect|query|limits|users|import`). |
 | `src/lib/sf.ts` | REST client: Bearer session, cached describes, Composite Batch API, and `Sforce-Limit-Info` tracking. |

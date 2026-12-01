@@ -18,10 +18,15 @@ let pendingG = 0;
 export function App() {
   useEffect(() => {
     if (!host) return;
-    connectOrg(host).then(
-      (s) => (orgState.value = s),
-      (e) => (orgError.value = e),
-    );
+
+    // Use the session of this tab's own cookie store (a Firefox container or private window).
+    chrome.tabs
+      .getCurrent()
+      .then((tab) => connectOrg(host, tab?.cookieStoreId))
+      .then(
+        (s) => (orgState.value = s),
+        (e) => (orgError.value = e),
+      );
   }, []);
 
   useEffect(() => {

@@ -27,17 +27,42 @@ function licenseNotices(): Plugin {
   };
 }
 
-// Extension pages (popup + app) and the background service worker.
-export default defineConfig({
+// Extension pages (popup + app) and the background script. `--mode firefox` builds the Firefox
+// version into dist-firefox, with a manifest derived from public/manifest.json.
+export default defineConfig(({ mode }) => ({
   root: r("src"),
   publicDir: r("public"),
   base: "./",
-  plugins: [licenseNotices()],
+  plugins: [
+    licenseNotices(),
+    mode === "firefox" && {
+      name: "firefox-manifest",
+      // Overwrites the manifest.json copied from public/.
+      generateBundle() {
+        const m = JSON.parse(readFileSync(r("public/manifest.json"), "utf8"));
+        // Firefox has no side panel API (the sidebar takes its place) and doesn't accept "split" incognito.
+        // The in-page launcher is left out: an extension frame in a web page gets no tabs or cookies
+        // API in Firefox, so its panel couldn't connect to the org.
+        delete m.minimum_chrome_version;
+        delete m.side_panel;
+        delete m.incognito;
+        delete m.content_scripts;
+        delete m.web_accessible_resources;
+        m.permissions = m.permissions.filter((p: string) => p !== "sidePanel");
+        m.background = { scripts: ["background.js"], type: "module" };
+        m.sidebar_action = { default_panel: "sidepanel.html", open_at_install: false };
+        m.browser_specific_settings = {
+          gecko: { id: "salesforce-inspector-enhanced@zlatio", strict_min_version: "140.0", data_collection_permissions: { required: ["none"] } },
+        };
+        this.emitFile({ type: "asset", fileName: "manifest.json", source: JSON.stringify(m, null, 2) + "\n" });
+      },
+    },
+  ],
   oxc: { jsx: { runtime: "automatic", importSource: "preact" } },
   build: {
-    outDir: r("dist"),
+    outDir: r(mode === "firefox" ? "dist-firefox" : "dist"),
     emptyOutDir: true,
-    target: "chrome114",
+    target: mode === "firefox" ? "firefox140" : "chrome114",
     modulePreload: { polyfill: false },
     cssCodeSplit: true,
     chunkSizeWarningLimit: 1500,
@@ -53,4 +78,4 @@ export default defineConfig({
       },
     },
   },
-});
+}));

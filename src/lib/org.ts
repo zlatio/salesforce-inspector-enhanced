@@ -48,8 +48,8 @@ export async function rememberOrg(o: RecentOrg) {
 
 export const loadRecentOrgs = () => load<RecentOrg[]>("sie.recentOrgs", []);
 
-export async function connectOrg(host: string): Promise<OrgState> {
-  const sf = await Sf.connect(host);
+export async function connectOrg(host: string, storeId?: string): Promise<OrgState> {
+  const sf = await Sf.connect(host, storeId);
   const [orgRes, userRes] = await Promise.allSettled([
     sf.query<OrgInfo>(
       "SELECT Id, Name, IsSandbox, InstanceName, OrganizationType, TrialExpirationDate, CreatedDate, NamespacePrefix, LanguageLocaleKey, TimeZoneSidKey FROM Organization LIMIT 1",

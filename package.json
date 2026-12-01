@@ -7,7 +7,9 @@
   "scripts": {
     "build": "tsc --noEmit && vite build && vite build --config vite.content.config.ts",
     "build:fast": "vite build && vite build --config vite.content.config.ts",
+    "build:firefox": "tsc --noEmit && vite build --mode firefox",
     "package": "npm run build && cd dist && rm -f ../salesforce-inspector-enhanced-$npm_package_version.zip && zip -qrX ../salesforce-inspector-enhanced-$npm_package_version.zip .",
+    "package:firefox": "npm run build:firefox && cd dist-firefox && rm -f ../salesforce-inspector-enhanced-$npm_package_version-firefox.zip && zip -qrX ../salesforce-inspector-enhanced-$npm_package_version-firefox.zip .",
     "notices": "node scripts/notices.mjs",
     "store:assets": "bash scripts/store-assets.sh",
     "watch": "vite build --watch",

@@ -1,6 +1,6 @@
-# Chrome Web Store kit
+# Store kit
 
-Everything the Chrome Web Store developer dashboard asks for, in the order it asks. Copy each block into the matching field.
+Everything the Chrome Web Store developer dashboard asks for, in the order it asks. Copy each block into the matching field. [Firefox Add-ons](#firefox-add-ons-amo) covers what's different on addons.mozilla.org.
 
 ## 1. Package
 
@@ -147,6 +147,64 @@ Leave the rest unticked. Health, financial, communications, location, web histor
 ```
 The extension needs a Salesforce login. Sign up for a free Developer Edition org at https://developer.salesforce.com/signup, log in, then open any Salesforce page and click the extension's toolbar icon (or press Alt+Shift+K). From the popup, "Inspect record" opens the current record, and "SOQL query" and "Org limits" open the other tools.
 ```
+
+## Firefox Add-ons (AMO)
+
+Submit at the [Add-on Developer Hub](https://addons.mozilla.org/developers/) with **Submit a New Add-on**. AMO signs every version, listed or not, and Firefox only keeps signed add-ons installed.
+
+### Package
+
+Run `npm run package:firefox` and upload `salesforce-inspector-enhanced-<version>-firefox.zip`. It's built from the same source as the Chrome zip, with a manifest derived from `public/manifest.json` at build time (see `vite.config.ts`). The Firefox manifest:
+- uses an event page instead of a service worker, and `sidebar_action` instead of `side_panel`
+- drops the `sidePanel` permission, `incognito` and `minimum_chrome_version`
+- has no content script and no `web_accessible_resources`, because Firefox has no in-page launcher
+- sets the add-on ID `salesforce-inspector-enhanced@zlatio`, Firefox 140 or later, and `data_collection_permissions` of `none`
+
+Keep the add-on ID. AMO ties every later version to it. As on the Chrome Web Store, each upload needs a higher `version`.
+
+- **Distribution:** "On this site" lists it on AMO. "On your own" signs it for you to host the `.xpi` yourself.
+- **Platforms:** tick Firefox only. Firefox for Android has no sidebar and hasn't been tested. `web-ext lint` warns that `data_collection_permissions` needs Android 142, which only matters for Android.
+
+Before uploading, `npx web-ext lint -s dist-firefox` should report no errors. These warnings are expected:
+- `sidePanel` is unsupported (3 times). That code only runs when `chrome.sidePanel` exists, so never in Firefox.
+- Unsafe assignment to `innerHTML`, inside Preact's DOM code.
+
+### Source code
+
+The bundles are minified, so AMO asks for the source when you upload. Answer **Yes** and upload an archive of the repository at the released commit:
+
+```bash
+git archive --format=zip -o ../salesforce-inspector-enhanced-<version>-source.zip HEAD
+```
+
+Build instructions for the reviewer (the repository README also has them):
+
+```
+Requirements: Node.js 20.19+ or 22.12+ with npm, on Linux or macOS. No other tools are needed for the build.
+
+npm ci
+npm run build:firefox
+
+The add-on is written to dist-firefox/ and matches the uploaded package file for file. Two clean builds produce identical files.
+```
+
+### Listing
+
+- **Name, summary, description:** the same text as the Chrome listing above. The AMO summary allows 250 characters.
+- **Categories:** Web Development
+- **Homepage and support:** the same URLs as above
+- **License:** MIT
+- **Privacy policy:** paste the text of `PRIVACY.md`
+- **Screenshots:** the same 1280×800 images
+- **Notes to reviewer:** the test instructions from section 5, plus the build instructions above
+
+### Data collection
+
+The manifest declares `data_collection_permissions` with `required: ["none"]`, because the extension sends nothing to the developer or any third party. Its only requests go to the user's own Salesforce org.
+
+### Trying it before uploading
+
+Open `about:debugging#/runtime/this-firefox` in Firefox 140 or later, click **Load Temporary Add-on…** and choose the zip, or `manifest.json` in `dist-firefox/`. Firefox removes it on restart. To try private windows, turn on **Run in Private Windows** on the add-on's page in `about:addons`.
 
 ## Regenerating the images
 

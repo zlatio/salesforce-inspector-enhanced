@@ -69,8 +69,8 @@ export class Sf {
     this.orgId = session.orgId;
   }
 
-  static async connect(host: string): Promise<Sf> {
-    const session = await getSession(host);
+  static async connect(host: string, storeId?: string): Promise<Sf> {
+    const session = await getSession(host, storeId);
     if (!session) throw new SfError(`No active Salesforce session found for ${host}. Log in to the org in this browser, then try again.`, 401, "NO_SESSION");
     const sf = new Sf(session);
     await sf.detectVersion();

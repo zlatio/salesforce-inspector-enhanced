@@ -41,8 +41,8 @@ You can clear query history from the Query page, and remove everything by uninst
 |---|---|
 | `cookies` | Read the Salesforce session cookie described above, and notice when you log in again so the side panel reconnects |
 | `storage` | Keep the settings and history listed above on your device |
-| `sidePanel` | Show the Inspector side panel next to Salesforce pages |
-| Access to Salesforce domains | Call your org's Salesforce APIs, and run the small script that detects the current record and shows the optional in-page button |
+| `sidePanel` | Show the Inspector side panel next to Salesforce pages. Chrome only. Firefox shows the panel in its sidebar, which needs no permission. |
+| Access to Salesforce domains | Call your org's Salesforce APIs, and run the small script that detects the current record and shows the optional in-page button. The script runs in Chrome only. |
 
 ## Changes and contact
 

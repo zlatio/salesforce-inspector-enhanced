@@ -23,16 +23,20 @@ function apply() {
   document.documentElement.dataset.theme = resolvedTheme.value;
 }
 
-export function setTheme(pref: ThemePref) {
+function adopt(pref: ThemePref) {
   themePref.value = pref;
   try {
     localStorage.setItem(KEY, pref);
   } catch {
     /* ignore */
   }
+  apply();
+}
+
+export function setTheme(pref: ThemePref) {
+  adopt(pref);
   // Mirror to chrome.storage so the in-page launcher (a content script) can follow along.
   if (typeof chrome !== "undefined" && chrome.storage?.local) chrome.storage.local.set({ [KEY]: pref });
-  apply();
 }
 
 export function cycleTheme() {
@@ -50,4 +54,15 @@ export function initTheme() {
       apply();
     }
   });
+  // Firefox gives extension pages in each container and private window their own localStorage, so also
+  // follow the copy that setTheme mirrors to chrome.storage.
+  if (typeof chrome !== "undefined" && chrome.storage?.local) {
+    const follow = (pref: unknown) => {
+      if (pref !== "light" && pref !== "dark" && pref !== "system") return;
+
+      adopt(pref);
+    };
+    chrome.storage.local.get(KEY).then((v) => follow(v[KEY]));
+    chrome.storage.onChanged.addListener((changes, area) => area === "local" && KEY in changes && follow(changes[KEY].newValue));
+  }
 }

@@ -18,7 +18,7 @@ import { buildDefaultQuery } from "../lib/queries";
 
 const params = new URLSearchParams(location.search);
 const embedded = params.get("embedded") === "1";
-/** The same UI runs as the toolbar popup, inside the in-page panel, or as Chrome's side panel. */
+/** The same UI runs as the toolbar popup, inside the in-page panel, or as the side panel (Firefox's sidebar). */
 const isPanel = location.pathname.endsWith("sidepanel.html");
 
 function closePopup() {
@@ -27,20 +27,23 @@ function closePopup() {
   else window.close();
 }
 
-async function openTab(url: string, forceNew = false) {
+async function openTab(url: string, opts: { forceNew?: boolean; cookieStoreId?: string } = {}) {
   if (!chrome.tabs?.create) {
     window.open(url, "_blank");
+
     return closePopup();
   }
-  await openAppTab(url, { forceNew });
+
+  await openAppTab(url, opts);
   closePopup();
 }
 
-/** Open Chrome's side panel for this window (must run from a user gesture, e.g. a click in the popup). */
+/** Open the side panel for this window (must run from a user gesture, e.g. a click in the popup). */
 async function openSidePanel() {
   try {
-    const win = await chrome.windows.getCurrent();
-    await chrome.sidePanel.open({ windowId: win.id! });
+    // Firefox only opens its sidebar while the click is being handled, so nothing may be awaited before it.
+    if (chrome.sidebarAction) await chrome.sidebarAction.open();
+    else await chrome.sidePanel.open({ windowId: (await chrome.windows.getCurrent()).id! });
     window.close();
   } catch (e) {
     toast("error", "Couldn't open the side panel", (e as Error).message);
@@ -49,16 +52,19 @@ async function openSidePanel() {
 
 // Connecting costs a few API calls, so reuse the connection while the side panel follows tabs around.
 // A connection holds the session token it was made with; sessionGen counts session changes so the
-// view built on an old connection is replaced, not just re-rendered.
+// view built on an old connection is replaced, not just re-rendered. In Firefox each cookie store
+// (container or private window) has its own session, so the store is part of the key.
 const orgCache = new Map<string, Promise<OrgState>>();
 let sessionGen = 0;
-function connectCached(host: string) {
-  let p = orgCache.get(host);
+function connectCached(host: string, store?: string) {
+  const key = store ? `${host}|${store}` : host;
+  let p = orgCache.get(key);
   if (!p) {
-    p = connectOrg(host);
-    p.catch(() => orgCache.delete(host));
-    orgCache.set(host, p);
+    p = connectOrg(host, store);
+    p.catch(() => orgCache.delete(key));
+    orgCache.set(key, p);
   }
+
   return p;
 }
 
@@ -72,7 +78,12 @@ if (embedded) {
   new MutationObserver(report).observe(document.body, { childList: true, subtree: true });
 }
 
-type Phase = { kind: "loading" } | { kind: "nosf"; recent: RecentOrg[] } | { kind: "error"; host: string; error: Error } | { kind: "ready"; st: OrgState; ctx: PageContext; title: { name: string; object: string } | null; gen: number };
+// store: the page tab's cookie store (Firefox only), which app tabs opened from here use too.
+type Phase =
+  | { kind: "loading" }
+  | { kind: "nosf"; recent: RecentOrg[]; store?: string }
+  | { kind: "error"; host: string; error: Error }
+  | { kind: "ready"; st: OrgState; ctx: PageContext; title: { name: string; object: string } | null; gen: number; store?: string };
 
 /** "Acme Corp | Account | Salesforce" → { name: "Acme Corp", object: "Account" } (Lightning record tab titles). */
 function recordNameFromTitle(title: string | null | undefined): { name: string; object: string } | null {
@@ -94,31 +105,33 @@ export function Popup() {
     const call = ++calls.current;
     let pageUrl = params.get("url") ?? "";
     let pageTitle = params.get("title");
+    let store: string | undefined;
     if (!pageUrl && chrome.tabs?.query) {
       if (isPanel && myWindow.current == null) myWindow.current = (await chrome.windows.getCurrent()).id;
       const [tab] = await chrome.tabs.query(isPanel && myWindow.current != null ? { active: true, windowId: myWindow.current } : { active: true, currentWindow: true });
       pageUrl = tab?.url ?? "";
       pageTitle = tab?.title ?? null;
+      store = tab?.cookieStoreId;
       if (call !== calls.current) return;
     }
     // Lightning updates the tab title after the URL, so a title change alone is worth a refresh too.
-    const key = pageUrl + "|" + (pageTitle ?? "");
+    const key = pageUrl + "|" + (pageTitle ?? "") + "|" + (store ?? "");
     // A repeat event for the same page (status/title updates) must not cancel the lookup in flight.
     if (key === lastUrl.current && isPanel) return;
     lastUrl.current = key;
     const mine = ++seq.current;
-    const host = pageUrl ? await resolveApiHost(pageUrl) : null;
+    const host = pageUrl ? await resolveApiHost(pageUrl, store) : null;
     // A slower, older detection must never overwrite a newer one.
     const current = () => mine === seq.current;
     if (!host) {
       const recent = await loadRecentOrgs();
-      if (current()) setPhase({ kind: "nosf", recent });
+      if (current()) setPhase({ kind: "nosf", recent, store });
       return;
     }
     try {
       const gen = sessionGen;
-      const st = await connectCached(host);
-      if (current()) setPhase({ kind: "ready", st, ctx: parsePageContext(pageUrl), title: recordNameFromTitle(pageTitle), gen });
+      const st = await connectCached(host, store);
+      if (current()) setPhase({ kind: "ready", st, ctx: parsePageContext(pageUrl), title: recordNameFromTitle(pageTitle), gen, store });
     } catch (e) {
       if (current()) setPhase({ kind: "error", host, error: e as Error });
     }
@@ -142,8 +155,12 @@ export function Popup() {
     const onCookie = ({ cookie }: chrome.cookies.CookieChangeInfo) => {
       if (cookie.name !== "sid") return;
       const host = toApiHost(cookie.domain.replace(/^\./, ""));
-      if (!orgCache.has(host)) return;
-      orgCache.delete(host);
+      // Chrome keys the cache by host alone, Firefox by host and cookie store (see connectCached).
+      const key = [host, `${host}|${cookie.storeId}`].find((k) => orgCache.has(k));
+
+      if (!key) return;
+
+      orgCache.delete(key);
       sessionGen++;
       lastUrl.current = null;
       soon();
@@ -169,9 +186,9 @@ export function Popup() {
           </div>
         </>
       )}
-      {phase.kind === "nosf" && <NoSalesforce recent={phase.recent} />}
+      {phase.kind === "nosf" && <NoSalesforce recent={phase.recent} store={phase.store} />}
       {phase.kind === "error" && <ErrorState host={phase.host} error={phase.error} />}
-      {phase.kind === "ready" && <Ready key={`${phase.st.sf.host}#${phase.gen}`} st={phase.st} ctx={phase.ctx} pageTitle={phase.title} />}
+      {phase.kind === "ready" && <Ready key={`${phase.st.sf.host}#${phase.gen}#${phase.store}`} st={phase.st} ctx={phase.ctx} pageTitle={phase.title} store={phase.store} />}
       <Toasts />
     </div>
   );
@@ -197,7 +214,7 @@ function PopupHeader({ st }: { st?: OrgState }) {
         </div>
       )}
       {st && <EnvBadge env={st.env} />}
-      {!embedded && !isPanel && chrome.sidePanel && (
+      {!embedded && !isPanel && (chrome.sidePanel || chrome.sidebarAction) && (
         <Button variant="ghost" icon size="sm" aria-label="Open in side panel" data-tip="Open in side panel" data-tip-pos="left" onClick={openSidePanel}>
           <PanelRight />
         </Button>
@@ -212,7 +229,7 @@ function PopupHeader({ st }: { st?: OrgState }) {
   );
 }
 
-function Ready({ st, ctx, pageTitle: titleInfo }: { st: OrgState; ctx: PageContext; pageTitle: { name: string; object: string } | null }) {
+function Ready({ st, ctx, pageTitle: titleInfo, store }: { st: OrgState; ctx: PageContext; pageTitle: { name: string; object: string } | null; store?: string }) {
   const sf = st.sf;
   const [objects, setObjects] = useState<GlobalSObject[]>([]);
   const ctxObject = useMemo<GlobalSObject | null>(() => {
@@ -225,7 +242,7 @@ function Ready({ st, ctx, pageTitle: titleInfo }: { st: OrgState; ctx: PageConte
   const inputRef = useRef<HTMLInputElement>(null);
   // Ctrl/Cmd-click (or middle-click) opens a separate tab; otherwise the org's Inspector tab is reused.
   const newTabMod = useRef(false);
-  const open = (hash: string) => openTab(appUrl(sf.host, hash), newTabMod.current);
+  const open = (hash: string) => openTab(appUrl(sf.host, hash), { forceNew: newTabMod.current, cookieStoreId: store });
   useEffect(() => {
     const track = (e: MouseEvent | KeyboardEvent) => (newTabMod.current = e.metaKey || e.ctrlKey);
     window.addEventListener("mousedown", track, true);
@@ -421,7 +438,19 @@ function Ready({ st, ctx, pageTitle: titleInfo }: { st: OrgState; ctx: PageConte
           </span>
         )}
         <span class="pfoot__sep" />
-        <a class="pfoot__link" href={`https://${sf.lightningHost}/lightning/setup/SetupOneHome/home`} target="_blank" rel="noreferrer">
+        <a
+          class="pfoot__link"
+          href={`https://${sf.lightningHost}/lightning/setup/SetupOneHome/home`}
+          target="_blank"
+          rel="noreferrer"
+          onClick={(e) => {
+            // In Firefox a link from the popup opens in the default container, which may not be logged in.
+            if (!store) return;
+
+            e.preventDefault();
+            openTab(e.currentTarget.href, { forceNew: true, cookieStoreId: store });
+          }}
+        >
           <Settings2 /> Setup
         </a>
         <SettingsMenu />
@@ -467,20 +496,25 @@ function SettingsMenu() {
               Toolbar icon opens
             </div>
             {item(actionMode === "popup", "Popup", () => (setActionMode("popup"), save("sie.actionMode", "popup")), close)}
-            {chrome.sidePanel && item(actionMode === "panel", "Side panel", () => (setActionMode("panel"), save("sie.actionMode", "panel")), close)}
+            {(chrome.sidePanel || chrome.sidebarAction) && item(actionMode === "panel", "Side panel", () => (setActionMode("panel"), save("sie.actionMode", "panel")), close)}
           </div>
-          <div class="menu__sep" role="separator" />
-          <div class="menu__label" role="none">
-            On Salesforce pages
-          </div>
-          {item(launcher, "Show the in-page Inspector button", () => (setLauncher(!launcher), save("sie.launcher", !launcher)), close, "menuitemcheckbox")}
+          {/* The Firefox build has no in-page launcher: its panel would get no tabs or cookies API there. */}
+          {chrome.runtime.getManifest().content_scripts && (
+            <>
+              <div class="menu__sep" role="separator" />
+              <div class="menu__label" role="none">
+                On Salesforce pages
+              </div>
+              {item(launcher, "Show the in-page Inspector button", () => (setLauncher(!launcher), save("sie.launcher", !launcher)), close, "menuitemcheckbox")}
+            </>
+          )}
         </>
       )}
     </Menu>
   );
 }
 
-function NoSalesforce({ recent }: { recent: RecentOrg[] }) {
+function NoSalesforce({ recent, store }: { recent: RecentOrg[]; store?: string }) {
   return (
     <>
       <PopupHeader />
@@ -497,7 +531,7 @@ function NoSalesforce({ recent }: { recent: RecentOrg[] }) {
             <div class="pctx__eyebrow">Recent orgs</div>
             <div class="porgs">
               {recent.map((o) => (
-                <button class="porg" key={o.host} onClick={() => openTab(appUrl(o.host, "#/inspect"))}>
+                <button class="porg" key={o.host} onClick={() => openTab(appUrl(o.host, "#/inspect"), { cookieStoreId: store })}>
                   <div class="grow" style={{ minWidth: 0 }}>
                     <div class="porg__name truncate">{o.name}</div>
                     <div class="mono muted truncate porg__host">{o.host}</div>
